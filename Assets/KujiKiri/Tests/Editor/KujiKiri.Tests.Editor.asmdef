@@ -1,0 +1,23 @@
+{
+  "name": "KujiKiri.Tests.Editor",
+  "rootNamespace": "KujiKiri.Tests.Editor",
+  "references": [
+    "KujiKiri",
+    "KujiKiri.Editor"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": true,
+  "precompiledReferences": [
+    "nunit.framework.dll"
+  ],
+  "autoReferenced": false,
+  "defineConstraints": [
+    "UNITY_INCLUDE_TESTS"
+  ],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

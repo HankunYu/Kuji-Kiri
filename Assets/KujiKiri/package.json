@@ -1,0 +1,13 @@
+{
+  "name": "com.kujikiri",
+  "version": "0.1.0",
+  "displayName": "Kuji-Kiri",
+  "description": "XR hand tracking gesture recognition system with ML-driven real-time inference",
+  "unity": "6000.2",
+  "author": {
+    "name": "Hankun"
+  },
+  "dependencies": {
+    "com.unity.xr.hands": "1.5.0"
+  }
+}
