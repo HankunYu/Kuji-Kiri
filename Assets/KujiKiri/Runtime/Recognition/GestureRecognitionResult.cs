@@ -1,6 +1,6 @@
 namespace KujiKiri
 {
-    public struct GestureRecognitionResult
+    internal struct GestureRecognitionResult
     {
         public GestureLabel Label;
         public float Confidence;
