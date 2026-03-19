@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace KujiKiri
 {
-    public class DynamicGestureRecognizer
+    internal class DynamicGestureRecognizer
     {
         private readonly List<DtwTemplate> _templates;
         private readonly SlidingWindowBuffer _buffer;

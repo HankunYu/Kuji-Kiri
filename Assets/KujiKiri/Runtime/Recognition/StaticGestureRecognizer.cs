@@ -1,6 +1,6 @@
 namespace KujiKiri
 {
-    public class StaticGestureRecognizer
+    internal class StaticGestureRecognizer
     {
         private readonly MlpModel _model;
         private readonly float _confidenceThreshold;
