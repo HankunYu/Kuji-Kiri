@@ -7,30 +7,28 @@ namespace KujiKiri
 {
     public class HandGestureManager : MonoBehaviour
     {
-        [Header("Static Gesture Recognition")]
-        [SerializeField] private MlpWeightsAsset _leftStaticWeights;
-        [SerializeField] private MlpWeightsAsset _rightStaticWeights;
-        [SerializeField] private float _staticConfidenceThreshold = 0.7f;
-        [SerializeField] private float _staticSmoothingFactor = 0.3f;
+        [Header("Weights")]
+        [SerializeField] private MlpWeightsAsset _leftHandWeights;
+        [SerializeField] private MlpWeightsAsset _rightHandWeights;
 
-        [Header("Dynamic Gesture Recognition")]
-        [SerializeField] private DynamicGestureDataset _leftDynamicDataset;
-        [SerializeField] private DynamicGestureDataset _rightDynamicDataset;
-        [SerializeField] private int _dynamicBufferCapacity = 90;
-        [SerializeField] private float _dynamicDistanceThreshold = 50f;
-        [SerializeField] private int _dynamicCheckInterval = 5;
+        [Header("Recognition")]
+        [SerializeField] private float _confidenceThreshold = 0.7f;
+        [SerializeField] private float _smoothingFactor = 0.3f;
 
-        public event Action<GestureRecognitionResult> OnStaticGestureRecognized;
-        public event Action<GestureRecognitionResult> OnDynamicGestureRecognized;
-        public event Action<GestureRecognitionResult> OnStaticGestureChanged;
+        [Header("State Machine")]
+        [SerializeField] private int _detectFrames = 5;
+        [SerializeField] private int _releaseFrames = 10;
+        [SerializeField] private int _cooldownFrames = 30;
+
+        public event Action<HandGestureEventData> OnGestureStarted;
+        public event Action<HandGestureEventData> OnGestureHolding;
+        public event Action<HandGestureEventData> OnGestureEnded;
 
         private XRHandSubsystem _handSubsystem;
         private StaticGestureRecognizer _leftStaticRecognizer;
         private StaticGestureRecognizer _rightStaticRecognizer;
-        private DynamicGestureRecognizer _leftDynamicRecognizer;
-        private DynamicGestureRecognizer _rightDynamicRecognizer;
-        private GestureLabel _lastLeftStaticLabel;
-        private GestureLabel _lastRightStaticLabel;
+        private GestureStateMachine _leftStateMachine;
+        private GestureStateMachine _rightStateMachine;
 
         private void OnEnable()
         {
@@ -50,6 +48,7 @@ namespace KujiKiri
         private void OnDisable()
         {
             UnsubscribeFromHands();
+            UnsubscribeStateMachines();
         }
 
         private void Update()
@@ -65,32 +64,69 @@ namespace KujiKiri
         private void InitializeRecognizers()
         {
             // Static recognizers
-            if (_leftStaticWeights != null && _leftStaticWeights.Model != null)
+            if (_leftHandWeights != null && _leftHandWeights.Model != null)
             {
                 _leftStaticRecognizer = new StaticGestureRecognizer(
-                    _leftStaticWeights.Model, _staticConfidenceThreshold, _staticSmoothingFactor);
+                    _leftHandWeights.Model, _confidenceThreshold, _smoothingFactor);
             }
 
-            if (_rightStaticWeights != null && _rightStaticWeights.Model != null)
+            if (_rightHandWeights != null && _rightHandWeights.Model != null)
             {
                 _rightStaticRecognizer = new StaticGestureRecognizer(
-                    _rightStaticWeights.Model, _staticConfidenceThreshold, _staticSmoothingFactor);
+                    _rightHandWeights.Model, _confidenceThreshold, _smoothingFactor);
             }
 
-            // Dynamic recognizers
-            if (_leftDynamicDataset != null && _leftDynamicDataset.SequenceCount > 0)
+            // State machines
+            _leftStateMachine = new GestureStateMachine(_detectFrames, _releaseFrames, _cooldownFrames);
+            _leftStateMachine.SetIsLeftHand(true);
+
+            _rightStateMachine = new GestureStateMachine(_detectFrames, _releaseFrames, _cooldownFrames);
+            _rightStateMachine.SetIsLeftHand(false);
+
+            SubscribeStateMachines();
+        }
+
+        private void SubscribeStateMachines()
+        {
+            _leftStateMachine.OnStarted += HandleGestureStarted;
+            _leftStateMachine.OnHolding += HandleGestureHolding;
+            _leftStateMachine.OnEnded += HandleGestureEnded;
+
+            _rightStateMachine.OnStarted += HandleGestureStarted;
+            _rightStateMachine.OnHolding += HandleGestureHolding;
+            _rightStateMachine.OnEnded += HandleGestureEnded;
+        }
+
+        private void UnsubscribeStateMachines()
+        {
+            if (_leftStateMachine != null)
             {
-                var templates = BuildTemplates(_leftDynamicDataset);
-                _leftDynamicRecognizer = new DynamicGestureRecognizer(
-                    templates, _dynamicBufferCapacity, _dynamicDistanceThreshold, _dynamicCheckInterval);
+                _leftStateMachine.OnStarted -= HandleGestureStarted;
+                _leftStateMachine.OnHolding -= HandleGestureHolding;
+                _leftStateMachine.OnEnded -= HandleGestureEnded;
             }
 
-            if (_rightDynamicDataset != null && _rightDynamicDataset.SequenceCount > 0)
+            if (_rightStateMachine != null)
             {
-                var templates = BuildTemplates(_rightDynamicDataset);
-                _rightDynamicRecognizer = new DynamicGestureRecognizer(
-                    templates, _dynamicBufferCapacity, _dynamicDistanceThreshold, _dynamicCheckInterval);
+                _rightStateMachine.OnStarted -= HandleGestureStarted;
+                _rightStateMachine.OnHolding -= HandleGestureHolding;
+                _rightStateMachine.OnEnded -= HandleGestureEnded;
             }
+        }
+
+        private void HandleGestureStarted(HandGestureEventData data)
+        {
+            OnGestureStarted?.Invoke(data);
+        }
+
+        private void HandleGestureHolding(HandGestureEventData data)
+        {
+            OnGestureHolding?.Invoke(data);
+        }
+
+        private void HandleGestureEnded(HandGestureEventData data)
+        {
+            OnGestureEnded?.Invoke(data);
         }
 
         private void SubscribeToHands()
@@ -130,47 +166,23 @@ namespace KujiKiri
             if (!HandFeatureExtractor.TryExtract(hand, out HandSnapshot snapshot))
                 return;
 
-            // Static recognition
-            var staticRecognizer = isLeftHand ? _leftStaticRecognizer : _rightStaticRecognizer;
-            if (staticRecognizer != null)
+            var recognizer = isLeftHand ? _leftStaticRecognizer : _rightStaticRecognizer;
+            var stateMachine = isLeftHand ? _leftStateMachine : _rightStateMachine;
+
+            string label = null;
+            float confidence = 0f;
+
+            if (recognizer != null)
             {
-                var result = staticRecognizer.Update(snapshot, isLeftHand);
+                var result = recognizer.Update(snapshot, isLeftHand);
                 if (result.HasValue)
                 {
-                    OnStaticGestureRecognized?.Invoke(result.Value);
-
-                    GestureLabel prevLabel = isLeftHand ? _lastLeftStaticLabel : _lastRightStaticLabel;
-                    if (result.Value.Label != prevLabel)
-                    {
-                        if (isLeftHand)
-                            _lastLeftStaticLabel = result.Value.Label;
-                        else
-                            _lastRightStaticLabel = result.Value.Label;
-                        OnStaticGestureChanged?.Invoke(result.Value);
-                    }
+                    label = result.Value.Label.Name;
+                    confidence = result.Value.Confidence;
                 }
             }
 
-            // Dynamic recognition
-            var dynamicRecognizer = isLeftHand ? _leftDynamicRecognizer : _rightDynamicRecognizer;
-            if (dynamicRecognizer != null)
-            {
-                var result = dynamicRecognizer.Update(snapshot, isLeftHand);
-                if (result.HasValue)
-                {
-                    OnDynamicGestureRecognized?.Invoke(result.Value);
-                }
-            }
-        }
-
-        private static List<DtwTemplate> BuildTemplates(DynamicGestureDataset dataset)
-        {
-            var templates = new List<DtwTemplate>();
-            foreach (var seq in dataset.Sequences)
-            {
-                templates.Add(DtwTemplate.FromGestureSequence(seq));
-            }
-            return templates;
+            stateMachine.Update(label, confidence, Time.deltaTime);
         }
 
         private static XRHandSubsystem GetHandSubsystem()
@@ -181,39 +193,23 @@ namespace KujiKiri
         }
 
         // Runtime API for reconfiguration
-        public void SetStaticWeights(MlpWeightsAsset weights, bool isLeftHand)
+        public void SetWeights(MlpWeightsAsset weights, bool isLeftHand)
         {
             if (isLeftHand)
             {
-                _leftStaticWeights = weights;
+                _leftHandWeights = weights;
                 _leftStaticRecognizer = weights?.Model != null
-                    ? new StaticGestureRecognizer(weights.Model, _staticConfidenceThreshold, _staticSmoothingFactor)
+                    ? new StaticGestureRecognizer(weights.Model, _confidenceThreshold, _smoothingFactor)
                     : null;
+                _leftStateMachine?.Reset();
             }
             else
             {
-                _rightStaticWeights = weights;
+                _rightHandWeights = weights;
                 _rightStaticRecognizer = weights?.Model != null
-                    ? new StaticGestureRecognizer(weights.Model, _staticConfidenceThreshold, _staticSmoothingFactor)
+                    ? new StaticGestureRecognizer(weights.Model, _confidenceThreshold, _smoothingFactor)
                     : null;
-            }
-        }
-
-        public void SetDynamicDataset(DynamicGestureDataset dataset, bool isLeftHand)
-        {
-            if (isLeftHand)
-            {
-                _leftDynamicDataset = dataset;
-                _leftDynamicRecognizer = dataset != null && dataset.SequenceCount > 0
-                    ? new DynamicGestureRecognizer(BuildTemplates(dataset), _dynamicBufferCapacity, _dynamicDistanceThreshold, _dynamicCheckInterval)
-                    : null;
-            }
-            else
-            {
-                _rightDynamicDataset = dataset;
-                _rightDynamicRecognizer = dataset != null && dataset.SequenceCount > 0
-                    ? new DynamicGestureRecognizer(BuildTemplates(dataset), _dynamicBufferCapacity, _dynamicDistanceThreshold, _dynamicCheckInterval)
-                    : null;
+                _rightStateMachine?.Reset();
             }
         }
     }
